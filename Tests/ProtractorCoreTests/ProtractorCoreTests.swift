@@ -320,11 +320,34 @@ struct ProtractorCoreTests {
         )
         let encoded = try JSONEncoder().encode(session)
         let decoded = try JSONDecoder().decode(ProtractorSessionDocument.self, from: encoded)
+        #expect(decoded.isValid)
+        var invalid = decoded
+        invalid.version = 99
+        #expect(!invalid.isValid)
+        invalid = decoded
+        invalid.rulers.append(ruler)
+        #expect(!invalid.isValid)
+        invalid = decoded
+        invalid.appearance.dialRadius = 1e100
+        #expect(!invalid.isValid)
         #expect(decoded.imageTitle == "Test Blueprint")
         #expect(decoded.measurements.count == 1)
         #expect(decoded.rulers.count == 1)
         #expect(decoded.polygons.count == 1)
         #expect(decoded.adjustments.invertColors == true)
+    }
+
+    @Test("Measurement labels stay inside their report cells")
+    func reportLabels() {
+        var ruler = SampleImageGenerator.sampleInitialRuler()
+        ruler.name = "=1+2"
+        let csv = MeasurementReportExporter.makeCSV(imageTitle: "Demo", measurements: [], rulers: [ruler],
+                                                     polygons: [], appearance: .init())
+        #expect(csv.contains("Ruler,'=1+2,"))
+        ruler.name = "Left|Right\nRun"
+        let table = MeasurementReportExporter.makeMarkdown(imageTitle: "Demo", measurements: [], rulers: [ruler],
+                                                            polygons: [], appearance: .init())
+        #expect(table.contains("Left\\|Right Run"))
     }
 
     @Test("Sample blueprint generates valid image with 30° truss, 560 px ruler, and annotated export")

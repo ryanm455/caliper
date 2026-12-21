@@ -86,11 +86,12 @@ public struct ScaleCalibration: Equatable, Codable, Sendable {
         knownValue: Double,
         unit: LengthUnit
     ) -> ScaleCalibration? {
-        guard pixelLength > 1e-6, knownValue > 1e-9, let mpu = unit.metersPerUnit else {
+        guard pixelLength.isFinite, knownValue.isFinite, pixelLength > 1e-6, knownValue > 1e-9, let mpu = unit.metersPerUnit else {
             return nil
         }
         let meters = knownValue * mpu
         let mpp = meters / pixelLength
+        guard mpp < 1e100, mpp > 0 else { return nil }
         let desc = String(format: "%.0f px = %.2f %@", pixelLength, knownValue, unit.symbol)
         return ScaleCalibration(metersPerPixel: mpp, referenceDescription: desc)
     }

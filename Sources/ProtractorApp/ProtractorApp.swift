@@ -4,22 +4,29 @@ import SwiftUI
 
 @MainActor
 final class ProtractorAppDelegate: NSObject, NSApplicationDelegate {
-    var onOpenURLs: (([URL]) -> Void)?
+    weak var model: AppViewModel? {
+        didSet {
+            if let url = pendingURLs.first {
+                pendingURLs.removeAll()
+                model?.loadImage(from: url)
+            }
+        }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model, !model.closeApproved else { return .terminateNow }
+        return model.confirmDiscard() ? .terminateNow : .terminateCancel
+    }
     private var pendingURLs: [URL] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
-        if !pendingURLs.isEmpty {
-            let urls = pendingURLs
-            pendingURLs.removeAll()
-            onOpenURLs?(urls)
-        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        if let handler = onOpenURLs {
-            handler(urls)
+        if let model, let first = urls.first {
+            model.loadImage(from: first)
         } else {
             pendingURLs.append(contentsOf: urls)
         }
@@ -36,14 +43,11 @@ struct ProtractorMacApp: App {
     private let viewModel = AppViewModel()
 
     var body: some Scene {
-        WindowGroup {
+        Window("Caliper", id: "workspace") {
             ContentView(viewModel: viewModel)
                 .onAppear {
-                    appDelegate.onOpenURLs = { urls in
-                        if let first = urls.first {
-                            viewModel.loadImage(from: first)
-                        }
-                    }
+                    guard appDelegate.model == nil else { return }
+                    appDelegate.model = viewModel
                     // Also support passing an image file path as a CLI argument
                     let args = CommandLine.arguments.dropFirst()
                     if let pathArg = args.first(where: { !$0.hasPrefix("-") }),
@@ -239,7 +243,7 @@ struct ProtractorMacApp: App {
             }
 
             // View Menu
-            CommandMenu("View") {
+            CommandGroup(before: .toolbar) {
                 Button("Zoom In") {
                     viewModel.zoomIn()
                 }
@@ -291,6 +295,7 @@ struct ProtractorMacApp: App {
                     }
                 }
                 .keyboardShortcut("i", modifiers: [.command, .option])
+                .disabled(!viewModel.hasImage)
             }
         }
     }

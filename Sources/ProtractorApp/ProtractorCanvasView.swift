@@ -2,6 +2,7 @@ import ProtractorCore
 import SwiftUI
 
 struct ProtractorCanvasView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var viewModel: AppViewModel
 
     var body: some View {
@@ -23,7 +24,7 @@ struct ProtractorCanvasView: View {
 
                 // 3. Empty State Welcome / Dropzone
                 if !viewModel.hasImage {
-                    emptyDropzoneOverlay
+                    WelcomeView(model: viewModel)
                 }
 
                 // 4. Floating Left Instrument Tool Dock
@@ -39,6 +40,7 @@ struct ProtractorCanvasView: View {
                 if viewModel.hasImage && viewModel.isPlacing {
                     VStack {
                         placementBanner
+                            .padding(.horizontal, 10)
                             .padding(.top, 16)
                         Spacer()
                     }
@@ -72,8 +74,18 @@ struct ProtractorCanvasView: View {
                     }
                 }
             }
-            .animation(.easeInOut(duration: 0.16), value: viewModel.placementMode)
-            .animation(.easeInOut(duration: 0.18), value: viewModel.statusToast)
+            .environment(\.colorScheme, .dark)
+            .overlay {
+                if viewModel.isDropHighlighted {
+                    RoundedRectangle(cornerRadius: 16)
+                        .strokeBorder(.cyan, style: StrokeStyle(lineWidth: 3, dash: [9, 5]))
+                        .background(.cyan.opacity(0.06))
+                        .padding(8)
+                        .allowsHitTesting(false)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: viewModel.placementMode)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: viewModel.statusToast)
         }
     }
 
@@ -135,7 +147,7 @@ struct ProtractorCanvasView: View {
 
             dockButton(
                 icon: "camera.viewfinder",
-                help: "Capture Screen Region (⇧⌘4)",
+                help: "Capture Screen Region (⌥⌘4)",
                 isActive: false,
                 tint: .white
             ) {
@@ -169,100 +181,9 @@ struct ProtractorCanvasView: View {
                 )
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(help)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
         .help(help)
-    }
-
-    // MARK: - Empty Dropzone
-
-    private var emptyDropzoneOverlay: some View {
-        VStack(spacing: 22) {
-            ZStack {
-                Circle()
-                    .fill(Color.cyan.opacity(0.10))
-                    .frame(width: 88, height: 88)
-                Image(systemName: "angle")
-                    .font(.system(size: 40, weight: .light))
-                    .foregroundStyle(.cyan)
-            }
-
-            VStack(spacing: 6) {
-                Text("Caliper")
-                    .font(.system(size: 24, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
-                Text("Drop an image, PDF, or .caliper workspace here, capture any part of your screen, or paste a screenshot (⌘V).")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 420)
-            }
-
-            HStack(spacing: 10) {
-                Button {
-                    viewModel.openImagePanel()
-                } label: {
-                    Label("Open Image…", systemImage: "photo.on.rectangle")
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-
-                Button {
-                    viewModel.captureScreenRegion()
-                } label: {
-                    Label("Capture Screen", systemImage: "camera.viewfinder")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-
-                Button {
-                    viewModel.pasteImageFromClipboard()
-                } label: {
-                    Label("Paste", systemImage: "doc.on.clipboard")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-
-                Button {
-                    viewModel.loadSampleBlueprint()
-                } label: {
-                    Label("Sample", systemImage: "ruler")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-            }
-
-            HStack(spacing: 16) {
-                shortcutHint("⌘O", "Open")
-                shortcutHint("⌘V", "Paste")
-                shortcutHint("M / ⌥", "Edge Magnet")
-                shortcutHint("Shift", "Snap Angle")
-            }
-            .padding(.top, 4)
-        }
-        .padding(34)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color(red: 0.14, green: 0.15, blue: 0.18).opacity(0.92))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [7, 6]))
-                .foregroundStyle(.white.opacity(0.18))
-        )
-        .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
-    }
-
-    private func shortcutHint(_ key: String, _ label: String) -> some View {
-        HStack(spacing: 5) {
-            Text(key)
-                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.85))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
-            Text(label)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-        }
     }
 
     // MARK: - Click-to-Place Banner (Angle, Ruler, or Polygon)
@@ -299,9 +220,9 @@ struct ProtractorCanvasView: View {
                 }
             case .polygonMultiPoint:
                 if count < 3 {
-                    return "Click vertices around the shape (\(count) placed) — Backspace undoes last"
+                    return "Add vertices · \(count) placed · ⌫ undo"
                 }
-                return "Click vertex 1, double-click, or press Enter to close Area (\(count) pts)"
+                return "\(count) vertices · ↩ close · ⌫ undo"
             case .none:
                 return ""
             }

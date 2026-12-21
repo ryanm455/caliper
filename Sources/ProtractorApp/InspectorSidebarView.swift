@@ -6,7 +6,7 @@ struct InspectorSidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("", selection: $viewModel.inspectorTab) {
+            Picker("Inspector", selection: $viewModel.inspectorTab) {
                 ForEach(InspectorTab.allCases) { tab in
                     Text(tab.rawValue).tag(tab)
                 }
@@ -35,14 +35,18 @@ struct InspectorSidebarView: View {
                             noSelectionCard
                         }
 
-                        Divider()
-                        anglesListSection
-
-                        Divider()
-                        rulersListSection
-
-                        Divider()
-                        polygonsListSection
+                        if !viewModel.measurements.isEmpty {
+                            Divider()
+                            anglesListSection
+                        }
+                        if !viewModel.rulers.isEmpty {
+                            Divider()
+                            rulersListSection
+                        }
+                        if !viewModel.polygons.isEmpty {
+                            Divider()
+                            polygonsListSection
+                        }
 
                     case .settings:
                         protractorInstrumentSection
@@ -218,14 +222,16 @@ struct InspectorSidebarView: View {
                     label: "ΔY (Vertical)",
                     value: RulerMath.format(pixels: abs(ruler.deltaY), unit: unit, calibration: cal, decimalPlaces: dec)
                 )
-                metricCell(
-                    label: "Metric",
-                    value: RulerMath.format(pixels: ruler.pixelLength, unit: .centimeters, calibration: cal, decimalPlaces: 2)
-                )
-                metricCell(
-                    label: "Imperial",
-                    value: RulerMath.format(pixels: ruler.pixelLength, unit: .inches, calibration: cal, decimalPlaces: 2)
-                )
+                if cal.isCalibrated {
+                    metricCell(
+                        label: "Metric",
+                        value: RulerMath.format(pixels: ruler.pixelLength, unit: .centimeters, calibration: cal, decimalPlaces: 2)
+                    )
+                    metricCell(
+                        label: "Imperial",
+                        value: RulerMath.format(pixels: ruler.pixelLength, unit: .inches, calibration: cal, decimalPlaces: 2)
+                    )
+                }
             }
         }
         .padding(12)
@@ -251,22 +257,40 @@ struct InspectorSidebarView: View {
     }
 
     private var noSelectionCard: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "ruler")
-                .font(.system(size: 24))
+        VStack(alignment: .leading, spacing: 10) {
+            Text(viewModel.totalItemCount == 0 ? "Start measuring" : "New measurement")
+                .font(.headline)
+            tool("Angle", "angle", "Vertex, then two rays", "⌘N", .angleThreePoint, viewModel.toggleThreePointPlacement)
+            tool("Distance", "ruler", "Start and end points", "⌘R", .rulerTwoPoint, viewModel.toggleTwoPointRulerPlacement)
+            tool("Area or path", "pentagon", "Trace the outline", "⌘K", .polygonMultiPoint, viewModel.togglePolygonPlacement)
+            Label("For real-world units, draw a ruler along a known length and set its scale.", systemImage: "info.circle")
+                .font(.callout)
                 .foregroundStyle(.secondary)
-            Text(viewModel.hasImage ? "No Measurement Selected" : "Open an Image")
-                .font(.system(size: 13, weight: .medium))
-            Text(viewModel.hasImage
-                 ? "Add a protractor or ruler, or click an existing measurement to inspect its readings."
-                 : "Drop an image or paste from clipboard to start measuring angles and distances.")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
         }
-        .frame(maxWidth: .infinity)
-        .padding(16)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func tool(_ name: String, _ icon: String, _ detail: String, _ keys: String,
+                      _ mode: PlacementMode, _ action: @escaping () -> Void) -> some View {
+        let active = viewModel.placementMode == mode
+        return Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon).font(.title2).frame(width: 24).foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name).fontWeight(.medium)
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(keys).monospaced().foregroundStyle(.secondary)
+            }
+            .padding(12)
+            .background(active ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05),
+                        in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     // MARK: - Selected Angle Controls
@@ -382,7 +406,7 @@ struct InspectorSidebarView: View {
                         .font(.system(size: 11.5, design: .monospaced))
                         .frame(maxWidth: .infinity)
 
-                    Picker("", selection: $viewModel.calibrationInputUnit) {
+                    Picker("Reference unit", selection: $viewModel.calibrationInputUnit) {
                         ForEach(LengthUnit.allCases.filter(\.isPhysical)) { u in
                             Text(u.symbol).tag(u)
                         }
@@ -391,7 +415,7 @@ struct InspectorSidebarView: View {
                     .frame(width: 62)
 
                     Button("Set") {
-                        if let val = Double(viewModel.calibrationInputText.trimmingCharacters(in: .whitespaces)) {
+                        if let val = Double(viewModel.calibrationInputText.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")) {
                             viewModel.calibrateScaleFromSelectedRuler(knownValue: val, unit: viewModel.calibrationInputUnit)
                         } else {
                             viewModel.showToast("Enter a valid number")
@@ -601,6 +625,7 @@ struct InspectorSidebarView: View {
             Picker("Length Units", selection: $viewModel.appearance.lengthUnit) {
                 ForEach(LengthUnit.allCases) { unit in
                     Text(unit.rawValue).tag(unit)
+                        .disabled(unit.isPhysical && !viewModel.appearance.calibration.isCalibrated)
                 }
             }
             .font(.system(size: 11.5))

@@ -22,7 +22,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ProtractorCoreTests",
-            dependencies: ["ProtractorCore"],
+            dependencies: ["ProtractorCore", "ProtractorApp"],
             path: "Tests/ProtractorCoreTests"
         )
     ]

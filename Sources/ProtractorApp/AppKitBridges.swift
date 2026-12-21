@@ -17,15 +17,26 @@ struct CanvasInteractionOverlay: NSViewRepresentable {
 
     func updateNSView(_ nsView: ProtractorInteractionNSView, context: Context) {
         nsView.viewModel = viewModel
+        nsView.window?.isDocumentEdited = viewModel.hasUnsavedChanges
         nsView.updateCursor()
     }
 }
 
 final class ProtractorInteractionNSView: NSView {
     weak var viewModel: AppViewModel?
+    private let closeGuard = WorkspaceCloseGuard()
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window, window.delegate !== closeGuard else { return }
+        closeGuard.original = window.delegate
+        closeGuard.model = viewModel
+        window.delegate = closeGuard
+    }
+
     private var trackingArea: NSTrackingArea?
     private var middlePanLastPoint: CGPoint?
-    private var isDropHighlighted = false
+
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -189,8 +200,8 @@ final class ProtractorInteractionNSView: NSView {
 
         // Delete / Forward Delete removes selected angle, ruler, or polygon
         if event.keyCode == 51 || event.keyCode == 117 {
-            if vm.placementMode == .polygonMultiPoint && !vm.placementPoints.isEmpty {
-                vm.placementPoints.removeLast()
+            if vm.isPlacing {
+                vm.undoPlacementPoint()
                 return
             }
             if vm.selection != nil {
@@ -343,18 +354,18 @@ final class ProtractorInteractionNSView: NSView {
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         if canAcceptDrop(sender) {
-            isDropHighlighted = true
+            viewModel?.isDropHighlighted = true
             return .copy
         }
         return []
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
-        isDropHighlighted = false
+        viewModel?.isDropHighlighted = false
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        isDropHighlighted = false
+        viewModel?.isDropHighlighted = false
         let pb = sender.draggingPasteboard
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            let first = urls.first {
@@ -434,5 +445,28 @@ final class ProtractorInteractionNSView: NSView {
         } else {
             NSCursor.arrow.set()
         }
+    }
+}
+
+// Keep SwiftUI's window delegate in charge of all other window behavior.
+@MainActor
+private final class WorkspaceCloseGuard: NSObject, NSWindowDelegate {
+    nonisolated(unsafe) weak var original: NSWindowDelegate?
+    weak var model: AppViewModel?
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard original?.windowShouldClose?(sender) ?? true,
+              model?.confirmDiscard() ?? true else { return false }
+        model?.closeApproved = true
+        return true
+    }
+
+    nonisolated override func responds(to selector: Selector!) -> Bool {
+        if super.responds(to: selector) { return true }
+        return original?.responds(to: selector) ?? false
+    }
+
+    nonisolated override func forwardingTarget(for selector: Selector!) -> Any? {
+        original
     }
 }

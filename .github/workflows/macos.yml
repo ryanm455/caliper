@@ -1,0 +1,16 @@
+name: macOS
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version
+      - run: swift test
+      - run: ./scripts/bundle_app.sh
+      - run: plutil -lint build/Caliper.app/Contents/Info.plist

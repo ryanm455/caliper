@@ -1,51 +1,105 @@
 # Caliper for macOS
 
-A native macOS precision measurement & drafting studio for measuring **angles**, **distances**, and **areas** directly on images, screenshots, and PDF blueprints.
+Measure angles, distances and areas on images, screenshots and PDF plans. Start in pixels, then use one known length to convert the whole drawing to real-world units.
 
-Built with **Swift 6**, **SwiftUI**, **AppKit**, **CoreGraphics**, **CoreImage**, **ImageIO**, and **PDFKit** — zero external dependencies.
+![The six corners of the sample hexagon traced in Caliper, with calibrated area and perimeter readings](docs/screenshots/area.png)
 
-## Features
+**macOS 14+** · **Swift 6** · **No external dependencies**
 
-- **Angles (Protractor Tool — `⌘N` / `⇧⌘P`)**:
-  - Defaults to a clean CAD **Minimal Arc** with rays, shaded wedge, hollow crosshair reticle, and automatic architectural **90° square right-angle indicator**.
-  - Optional opt-in **180° Drafting Protractor** and **360° Compass** dial overlays with configurable radius, opacity, and `0°` baseline modes (`Align to Ray A`, `Horizontal Level`, `Free Rotation`).
-  - Full readouts: Interior (`0°–180°`), Reflex (`360° − θ`), Supplementary, Complementary, Radians, Degrees–Minutes–Seconds (DMS), Slope `%` & Roof Pitch (`rise:12`), and per-ray horizontal headings.
-- **Distances (Ruler Tool — `⌘R` / `⇧⌘L`)**:
-  - Defaults to a clean **CAD Dimension Line** with perpendicular witness caps and arrowheads; optional **Drafting Straightedge** graduated scale overlay on the active ruler (`px`, `mm`, `cm`, `m`, `in`, `ft`, `pt`).
-  - **One-Click Real-World Scale Calibration**: align a ruler to any known reference (like a scale bar or doorway), enter its real-world length and unit, and every ruler & polygon area converts automatically.
-  - Optional dashed **ΔX / ΔY** horizontal & vertical component breakdown.
-- **Areas & Paths (Polygon Tool — `⌘K`)**:
-  - Click vertices around any shape; click vertex 1, double-click, or press `Enter` to close (or choose **Open Path** for multi-segment polylines).
-  - Exact **Shoelace Area** (`px²`, `mm²`, `cm²`, `m²`, `in²`, `ft²`), perimeter, vertex count, draggable vertices, and per-edge length tags.
-- **Magnetic Corner & Edge Snap (`M` or hold `⌥`)**:
-  - Real-time local **Harris Corner + Sobel Edge** sub-pixel snapping locks vertices and endpoints onto sharp corners (`◇`) and edges (`○`) in photos, blueprints, and CAD drawings.
-- **Precision Optical Loupe & Non-Destructive Image Visibility**:
-  - `5×` **Pixel Magnifier Loupe** with `1 px` optical grid, live measurement reading header, magnetic lock indicator, and sub-pixel coordinates.
-  - Non-destructive **CoreImage Adjustments**: Brightness, Contrast, Invert Colors (blueprint/negative), and Sobel Edge Highlighting.
-- **Native macOS Workflow & Export**:
-  - **Capture Screen Region** (`⌥⌘4` or dock camera button) to measure anything currently on your Mac display.
-  - Drag & drop images (PNG, JPEG, HEIC, TIFF, WebP), PDFs (rendered at high DPI), or saved `.caliper` workspace files; paste screenshots (`⌘V`); or load the built-in **Calibration Blueprint Sample** (`⇧⌘B`).
-  - **Save & Reopen `.caliper` Workspaces** (`⌘S`), **Export Annotated PNG/JPEG** (`⇧⌘E`), **Export CSV Report** (`⇧⌘T`), and **Copy Markdown Summary Table** (`⌥⌘T`).
+[Run locally](#run-locally) · [Try the sample](#measure-the-sample-blueprint) · [Shortcuts](#shortcuts) · [Export](#save-and-export) · [Build and test](#build-and-test)
 
-## Build & Run
+## Run locally
 
-```bash
-# Run unit tests (Xcode)
-swift test
+Install Xcode 16 or newer, or the Xcode Command Line Tools with Swift 6. Then run these commands in Terminal.
 
-# Run unit tests (Command Line Tools without full Xcode)
-swift test -Xswiftc -load-plugin-library -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib
-
-# Run directly from SwiftPM
+```sh
+git clone https://github.com/ryanm455/caliper.git
+cd caliper
 swift run Caliper
+```
 
-# Package standalone macOS .app bundle (build/Caliper.app)
+Choose **Try Sample Blueprint** to follow the walkthrough below. For your own project, drop a file onto the window, paste an image with **⌘V**, or capture a screen region with **⌥⌘4**.
+
+![Caliper welcome window with Open File, Capture Region, Paste Image and Try Sample Blueprint](docs/screenshots/welcome.png)
+
+Caliper opens PNG, JPEG, HEIC, TIFF, WebP and saved `.caliper` workspaces. For PDFs it renders **only the first page**, up to 8,192 pixels on the longest side. If you need another page, export that page separately first.
+
+## Measure the sample blueprint
+
+### 1. Check the roof pitch
+
+Press **⇧⌘B** to load the sample. Select **Roof Pitch** in the inspector. The left edge of the roof makes a **30°** angle with the horizontal beam.
+
+Choose the middle toolbar style to see the 180° protractor shown below. To measure another angle, press **⌘N**. Click the vertex first, then one point on each ray. Drag any handle to refine the reading.
+
+![Caliper showing a 30° roof pitch on the sample blueprint, with the angle inspector open](docs/screenshots/angle.png)
+
+### 2. Set the scale
+
+The sample scale bar shows that **100 px represents 1 m**. The orange **Ramp Run** ruler spans 560 px, so its real length is **5.6 m**.
+
+1. Select **Ramp Run** on the canvas or in the inspector.
+2. Under **Calibrate Scale from This Ruler**, enter `5.6`, choose `m` and click **Set**.
+3. For the graduated scale shown below, choose **Drafting Straightedge** in the toolbar.
+4. To check the calibration, press **⌘R** and click both ends of the scale bar. The new ruler should read about **5 m**.
+
+![The Ramp Run ruler calibrated to 5.6 metres, with the reference length and unit in the inspector](docs/screenshots/scale.png)
+
+On your own drawing, place a ruler along a dimension you know. Use a long reference for better accuracy. Caliper applies one scale to the entire image, so perspective in a photograph can distort measurements at different depths.
+
+### 3. Trace an area or path
+
+Press **⌘K** and click the six outer corners of the hexagon in the lower right. Press **Return** to close it. Expect a perimeter of about **9 m** and an area of **5.85 m²**, as shown at the top of this page. To see two decimal places, choose **Settings → Ruler Instrument → Precision → 0.00**.
+
+For a route, click **Open Path** after placing at least two points. Caliper adds the segment lengths without joining the last point to the first.
+
+## Shortcuts
+
+Use the single-key shortcuts with the canvas focused. Pinch or use the scroll wheel to zoom. Drag with two fingers on a trackpad to pan.
+
+| Action | Shortcut |
+| --- | --- |
+| Open a file or workspace | ⌘O |
+| Place an angle, ruler or polygon | ⌘N / ⌘R / ⌘K |
+| Add a ready-to-adjust protractor or ruler | ⇧⌘P / ⇧⌘L |
+| Toggle magnetic snapping to corners and edges | M |
+| Snap temporarily | Hold ⌥ |
+| Constrain an angle | Hold ⇧ |
+| Remove the last point while drawing | Delete |
+| Cancel placement | Esc |
+| Pan while drawing | Hold Space and drag |
+| Fit the image / show at 100% | ⌘0 / ⌘1 |
+| Toggle the magnifier / inspector | ⌥⌘L / ⌥⌘I |
+| Undo / redo | ⌘Z / ⇧⌘Z |
+
+For faint scans, open **Settings** in the inspector to adjust brightness and contrast, invert colours or highlight edges. These adjustments leave the source file untouched.
+
+## Save and export
+
+| Goal | Action | Shortcut |
+| --- | --- | --- |
+| Keep editing later | Save a `.caliper` workspace | ⌘S |
+| Share a marked-up image | Export PNG or JPEG | ⇧⌘E |
+| Paste the annotated image | Copy annotated image | ⌥⌘C |
+| Use the readings in a spreadsheet | Export CSV | ⇧⌘T |
+| Add a table to a GitHub issue | Copy Markdown table | ⌥⌘T |
+| Paste a single value | Copy selected reading | ⌘C |
+
+A workspace embeds the image, measurements, scale and display settings. Anyone who receives the file can access the image.
+
+## Build and test
+
+Run from the repository root with Xcode selected.
+
+```sh
+swift test
 ./scripts/bundle_app.sh
 open build/Caliper.app
 ```
 
-You can also open any image or `.caliper` workspace directly:
+If you only have the Command Line Tools and Swift cannot load the Testing macros, run the tests with the bundled plugin.
 
-```bash
-open -a build/Caliper.app /path/to/photo.png
+```sh
+swift test -Xswiftc -load-plugin-library \
+  -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib
 ```

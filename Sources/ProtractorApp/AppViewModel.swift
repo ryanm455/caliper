@@ -34,6 +34,9 @@ struct DocumentSnapshot: Equatable {
     var measurements: [AngleMeasurement]
     var rulers: [RulerMeasurement]
     var polygons: [PolygonMeasurement]
+    var turns: Int
+    var calibration: ScaleCalibration
+    var unit: LengthUnit
 }
 
 /// Right-hand Inspector sidebar tab.
@@ -53,6 +56,7 @@ struct DragSession: Equatable {
         case panCanvas
     }
 
+    var recordedDrag = false
     var kind: Kind
     var startViewPoint: CGPoint
     var lastViewPoint: CGPoint
@@ -120,10 +124,12 @@ final class AppViewModel {
     var isOptionHeld: Bool = false
 
     // MARK: - UI Chrome
+    var closeApproved = false
+    var isDropHighlighted = false
     var showInspector: Bool = true
     var inspectorTab: InspectorTab = .inspect
     var showImageAdjustmentsPopover: Bool = false
-    var calibrationInputText: String = "5.0"
+    var calibrationInputText = ""
     var calibrationInputUnit: LengthUnit = .meters
     var statusToast: String?
     private var toastTask: Task<Void, Never>?
@@ -135,8 +141,8 @@ final class AppViewModel {
     private var nextRulerCounter: Int = 1
     private var nextPolygonCounter: Int = 1
 
-    var canUndo: Bool { !undoStack.isEmpty }
-    var canRedo: Bool { !redoStack.isEmpty }
+    var canUndo: Bool { isPlacing || !undoStack.isEmpty }
+    var canRedo: Bool { !isPlacing && !redoStack.isEmpty }
     var hasImage: Bool { cgImage != nil }
     var isPlacing: Bool { placementMode != .none }
     var isMagneticSnapActive: Bool { appearance.magneticEdgeSnap || isOptionHeld }
@@ -352,31 +358,84 @@ final class AppViewModel {
 
     // MARK: - History
 
-    func recordUndoCheckpoint() {
-        undoStack.append(DocumentSnapshot(measurements: measurements, rulers: rulers, polygons: polygons))
-        if undoStack.count > 60 {
-            undoStack.removeFirst()
+    private var originalImage: CGImage?
+    private var turns = 0
+    private var savedState: DocumentSnapshot?
+    private var savedAdjustments: ImageAdjustments = .neutral
+
+    private var snapshot: DocumentSnapshot {
+        DocumentSnapshot(measurements: measurements, rulers: rulers, polygons: polygons,
+                         turns: turns, calibration: appearance.calibration, unit: appearance.lengthUnit)
+    }
+
+    var hasUnsavedChanges: Bool {
+        hasImage && (snapshot != savedState || adjustments != savedAdjustments)
+    }
+
+    private func markSaved() {
+        savedState = snapshot
+        savedAdjustments = adjustments
+    }
+
+    func confirmDiscard() -> Bool {
+        guard hasUnsavedChanges else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Save changes to “\(imageTitle)”?"
+        alert.informativeText = "Your measurements and image edits will be lost if you don’t save a workspace."
+        alert.addButton(withTitle: "Save…")
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: "Discard Changes").hasDestructiveAction = true
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return saveSession()
+        case .alertThirdButtonReturn: return true
+        default: return false
         }
+    }
+
+    func recordUndoCheckpoint() {
+        undoStack.append(snapshot)
+        if undoStack.count > 60 { undoStack.removeFirst() }
         redoStack.removeAll()
     }
 
-    func undo() {
-        guard let previous = undoStack.popLast() else { return }
-        redoStack.append(DocumentSnapshot(measurements: measurements, rulers: rulers, polygons: polygons))
-        measurements = previous.measurements
-        rulers = previous.rulers
-        polygons = previous.polygons
+    private func restore(_ state: DocumentSnapshot) -> Bool {
+        if turns != state.turns {
+            guard let image = imageAtRotation(state.turns) else { return false }
+            applyRotation(image, turns: state.turns)
+        }
+        cancelPlacement()
+        activeDrag = nil
+        selectedAngleHandle = nil
+        selectedRulerHandle = nil
+        selectedPolygonHandle = nil
+        measurements = state.measurements
+        rulers = state.rulers
+        polygons = state.polygons
+        appearance.calibration = state.calibration
+        appearance.lengthUnit = state.unit
         reconcileSelection()
+        return true
+    }
+
+    func undo() {
+        if isPlacing { undoPlacementPoint(); return }
+        let current = snapshot
+        guard let previous = undoStack.last, restore(previous) else { return }
+        undoStack.removeLast()
+        redoStack.append(current)
         showToast("Undo")
     }
 
+    func undoPlacementPoint() {
+        if placementPoints.isEmpty { cancelPlacement() }
+        else { placementPoints.removeLast() }
+    }
+
     func redo() {
-        guard let next = redoStack.popLast() else { return }
-        undoStack.append(DocumentSnapshot(measurements: measurements, rulers: rulers, polygons: polygons))
-        measurements = next.measurements
-        rulers = next.rulers
-        polygons = next.polygons
-        reconcileSelection()
+        let current = snapshot
+        guard let next = redoStack.last, restore(next) else { return }
+        redoStack.removeLast()
+        undoStack.append(current)
         showToast("Redo")
     }
 
@@ -452,9 +511,11 @@ final class AppViewModel {
         }
         if ext == "pdf" {
             if let cg = renderPDFFirstPage(url: url) {
-                setLoadedImage(cg, title: url.lastPathComponent)
-                return
+                if setLoadedImage(cg, title: url.lastPathComponent) { showToast("Opened page 1 of PDF") }
+            } else {
+                showToast("Could not open the first PDF page")
             }
+            return
         }
         guard let image = NSImage(contentsOf: url),
               let cg = normalizeOrientationCGImage(from: url) ?? cgImage(from: image) else {
@@ -472,7 +533,7 @@ final class AppViewModel {
             return
         }
         if let image = NSImage(pasteboard: pb), let cg = cgImage(from: image) {
-            setLoadedImage(cg, title: "Clipboard Image")
+            guard setLoadedImage(cg, title: "Clipboard Image") else { return }
             showToast("Pasted image from clipboard")
             return
         }
@@ -505,7 +566,7 @@ final class AppViewModel {
                 guard exists else { return }
                 defer { try? FileManager.default.removeItem(at: tempURL) }
                 if let img = NSImage(contentsOf: tempURL), let cg = self.cgImage(from: img) {
-                    self.setLoadedImage(cg, title: "Screen Capture")
+                    guard self.setLoadedImage(cg, title: "Screen Capture") else { return }
                     self.showToast("Captured screen region")
                 }
             }
@@ -516,23 +577,30 @@ final class AppViewModel {
         guard let cg = SampleImageGenerator.makeBlueprintSample() else { return }
         let sampleAngle = SampleImageGenerator.sampleInitialMeasurement()
         let sampleRuler = SampleImageGenerator.sampleInitialRuler()
-        setLoadedImage(
+        guard setLoadedImage(
             cg,
             title: "Calibration Blueprint",
             initialMeasurements: [sampleAngle],
             initialRulers: [sampleRuler],
             initialPolygons: []
-        )
+        ) else { return }
+        calibrationInputText = "5.6"
+        calibrationInputUnit = .meters
         showToast("Loaded blueprint sample (30° truss + 560 px ruler)")
     }
 
+    @discardableResult
     func setLoadedImage(
         _ cg: CGImage,
         title: String,
         initialMeasurements: [AngleMeasurement]? = nil,
         initialRulers: [RulerMeasurement]? = nil,
         initialPolygons: [PolygonMeasurement]? = nil
-    ) {
+    ) -> Bool {
+        guard confirmDiscard() else { return false }
+        calibrationInputText = ""
+        originalImage = cg
+        turns = 0
         self.sourceCGImage = cg
         let size = CGSize(width: cg.width, height: cg.height)
         self.imageSize = size
@@ -548,15 +616,10 @@ final class AppViewModel {
         self.activeMagneticSnap = nil
         self.appearance.calibration = .uncalibrated
 
-        if let initial = initialMeasurements {
-            self.measurements = initial
-            self.nextAngleCounter = initial.count + 1
-        } else {
-            let def = AngleMeasurement.makeDefault(in: size, index: 1)
-            self.measurements = [def]
-            self.nextAngleCounter = 2
-        }
-
+        appearance.lengthUnit = .pixels
+        measurements = initialMeasurements ?? []
+        nextAngleCounter = measurements.count + 1
+        inspectorTab = .inspect
         if let initRulers = initialRulers {
             self.rulers = initRulers
             self.nextRulerCounter = initRulers.count + 1
@@ -586,20 +649,24 @@ final class AppViewModel {
         self.selectedRulerHandle = nil
         self.selectedPolygonHandle = nil
         zoomToFit()
+        markSaved()
+        return true
     }
 
-    func saveSession() {
+    @discardableResult
+    func saveSession() -> Bool {
         guard let source = sourceCGImage,
               let pngData = AnnotatedImageExporter.encode(image: source, format: .png) else {
             showToast("Nothing to save")
-            return
+            return false
         }
         let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "caliper") ?? .data]
         panel.title = "Save Caliper Workspace"
         let baseName = (imageTitle as NSString).deletingPathExtension
         panel.nameFieldStringValue = "\(baseName).caliper"
         panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
 
         let doc = ProtractorSessionDocument(
             imageTitle: imageTitle,
@@ -614,10 +681,13 @@ final class AppViewModel {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted]
             let data = try encoder.encode(doc)
-            try data.write(to: url)
+            try data.write(to: url, options: .atomic)
+            markSaved()
             showToast("Saved \(url.lastPathComponent)")
+            return true
         } catch {
             showToast("Save failed: \(error.localizedDescription)")
+            return false
         }
     }
 
@@ -625,50 +695,61 @@ final class AppViewModel {
         do {
             let data = try Data(contentsOf: url)
             let doc = try JSONDecoder().decode(ProtractorSessionDocument.self, from: data)
+            guard doc.isValid else {
+                showToast("Invalid or unsupported workspace")
+                return
+            }
             guard let img = NSImage(data: doc.imagePNGData), let cg = cgImage(from: img) else {
                 showToast("Session image corrupted")
                 return
             }
-            setLoadedImage(
+            guard setLoadedImage(
                 cg,
                 title: doc.imageTitle,
                 initialMeasurements: doc.measurements,
                 initialRulers: doc.rulers,
                 initialPolygons: doc.polygons
-            )
+            ) else { return }
             self.appearance = doc.appearance
+            if !appearance.calibration.isCalibrated { appearance.lengthUnit = .pixels }
             self.adjustments = doc.adjustments
+            markSaved()
             showToast("Loaded session \(url.lastPathComponent)")
         } catch {
             showToast("Failed to load session: \(error.localizedDescription)")
         }
     }
 
-    /// Rotates the loaded image 90° clockwise or counter-clockwise and rotates all measurements with it.
+    // Render from the original so history never retains a bitmap per rotation.
+    private func imageAtRotation(_ count: Int) -> CGImage? {
+        guard let source = originalImage else { return nil }
+        if count == 0 { return source }
+        let w = source.width, h = source.height
+        let width = count.isMultiple(of: 2) ? w : h
+        let height = count.isMultiple(of: 2) ? h : w
+        guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.translateBy(x: CGFloat(width) / 2, y: CGFloat(height) / 2)
+        ctx.rotate(by: -CGFloat(count) * .pi / 2)
+        ctx.interpolationQuality = .none
+        ctx.draw(source, in: CGRect(x: -CGFloat(w) / 2, y: -CGFloat(h) / 2, width: CGFloat(w), height: CGFloat(h)))
+        return ctx.makeImage()
+    }
+
+    private func applyRotation(_ image: CGImage, turns: Int) {
+        self.turns = turns
+        sourceCGImage = image
+        imageSize = CGSize(width: image.width, height: image.height)
+        rebuildDisplayImage()
+        zoomToFit()
+    }
+
     func rotateImage(clockwise: Bool) {
-        guard let source = sourceCGImage else { return }
-        let oldW = source.width
-        let oldH = source.height
-        let newW = oldH
-        let newH = oldW
-
-        guard let colorSpace = source.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB),
-              let ctx = CGContext(
-                  data: nil,
-                  width: newW,
-                  height: newH,
-                  bitsPerComponent: 8,
-                  bytesPerRow: 0,
-                  space: colorSpace,
-                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              ) else { return }
-
-        ctx.translateBy(x: CGFloat(newW) * 0.5, y: CGFloat(newH) * 0.5)
-        ctx.rotate(by: clockwise ? -.pi / 2.0 : .pi / 2.0)
-        ctx.draw(source, in: CGRect(x: -CGFloat(oldW) * 0.5, y: -CGFloat(oldH) * 0.5, width: CGFloat(oldW), height: CGFloat(oldH)))
-
-        guard let rotated = ctx.makeImage() else { return }
-
+        let next = (turns + (clockwise ? 1 : 3)) % 4
+        guard let source = sourceCGImage, let rotated = imageAtRotation(next) else { return }
+        let oldW = source.width, oldH = source.height
+        cancelPlacement()
         recordUndoCheckpoint()
         func mapPoint(_ p: CGPoint) -> CGPoint {
             if clockwise {
@@ -692,10 +773,7 @@ final class AppViewModel {
             polygons[idx].points = polygons[idx].points.map(mapPoint)
         }
 
-        sourceCGImage = rotated
-        imageSize = CGSize(width: newW, height: newH)
-        rebuildDisplayImage()
-        zoomToFit()
+        applyRotation(rotated, turns: next)
         showToast(clockwise ? "Rotated 90° CW" : "Rotated 90° CCW")
     }
 
@@ -703,16 +781,16 @@ final class AppViewModel {
 
     func updateCanvasSize(_ newSize: CGSize) {
         guard newSize.width > 10, newSize.height > 10 else { return }
-        let wasUninitialized = canvasSize.width <= 10 || canvasSize.height <= 10
+        let wasFitted = panOffset == .zero && zoom == ViewportTransform.fitZoom(imageSize: imageSize, canvasSize: canvasSize, padding: 68)
         canvasSize = newSize
-        if wasUninitialized && hasImage {
+        if wasFitted && hasImage {
             zoomToFit()
         }
     }
 
     func zoomToFit() {
         guard hasImage else { return }
-        zoom = ViewportTransform.fitZoom(imageSize: imageSize, canvasSize: canvasSize, padding: 56)
+        zoom = ViewportTransform.fitZoom(imageSize: imageSize, canvasSize: canvasSize, padding: 68)
         panOffset = .zero
     }
 
@@ -893,12 +971,14 @@ final class AppViewModel {
             showToast("Enter a positive length & physical unit to calibrate")
             return
         }
+        recordUndoCheckpoint()
         appearance.calibration = cal
         appearance.lengthUnit = unit
         showToast("Scale calibrated: \(cal.referenceDescription ?? "")")
     }
 
     func resetScaleCalibration() {
+        recordUndoCheckpoint()
         appearance.calibration = .uncalibrated
         appearance.lengthUnit = .pixels
         showToast("Reset scale to pixels")
@@ -1133,6 +1213,22 @@ final class AppViewModel {
         isShiftHeld = modifierFlags.contains(.shift)
         isOptionHeld = modifierFlags.contains(.option)
 
+        // Spacebar held -> pan canvas
+        if isSpaceHeld {
+            activeDrag = DragSession(
+                kind: .panCanvas,
+                startViewPoint: viewPoint,
+                lastViewPoint: viewPoint,
+                currentViewPoint: viewPoint,
+                currentImagePoint: viewportTransform.viewToImage(viewPoint),
+                initialPanOffset: panOffset,
+                initialMeasurement: nil,
+                initialRuler: nil,
+                initialPolygon: nil
+            )
+            return
+        }
+
         // 1. Click-to-place workflows
         switch placementMode {
         case .angleThreePoint:
@@ -1227,22 +1323,6 @@ final class AppViewModel {
             break
         }
 
-        // 2. Spacebar held -> pan canvas
-        if isSpaceHeld {
-            activeDrag = DragSession(
-                kind: .panCanvas,
-                startViewPoint: viewPoint,
-                lastViewPoint: viewPoint,
-                currentViewPoint: viewPoint,
-                currentImagePoint: viewportTransform.viewToImage(viewPoint),
-                initialPanOffset: panOffset,
-                initialMeasurement: nil,
-                initialRuler: nil,
-                initialPolygon: nil
-            )
-            return
-        }
-
         // 3. Hit-test measurements (selected takes priority)
         if let hit = hitTestTopTarget(at: viewPoint) {
             switch hit {
@@ -1253,7 +1333,6 @@ final class AppViewModel {
                 selectedRulerHandle = nil
                 selectedPolygonHandle = nil
                 if !m.isLocked {
-                    recordUndoCheckpoint()
                     activeDrag = DragSession(
                         kind: .angleHandle(id: id, handle: handle),
                         startViewPoint: viewPoint,
@@ -1276,7 +1355,6 @@ final class AppViewModel {
                 selectedAngleHandle = nil
                 selectedPolygonHandle = nil
                 if !r.isLocked {
-                    recordUndoCheckpoint()
                     activeDrag = DragSession(
                         kind: .rulerHandle(id: id, handle: handle),
                         startViewPoint: viewPoint,
@@ -1299,7 +1377,6 @@ final class AppViewModel {
                 selectedAngleHandle = nil
                 selectedRulerHandle = nil
                 if !p.isLocked {
-                    recordUndoCheckpoint()
                     activeDrag = DragSession(
                         kind: .polygonHandle(id: id, handle: handle),
                         startViewPoint: viewPoint,
@@ -1345,6 +1422,10 @@ final class AppViewModel {
         guard var session = activeDrag else { return }
 
         let rawImagePt = viewportTransform.viewToImage(viewPoint)
+        if session.kind != .panCanvas && !session.recordedDrag {
+            recordUndoCheckpoint()
+            session.recordedDrag = true
+        }
         session.currentViewPoint = viewPoint
         session.currentImagePoint = rawImagePt
 
@@ -1687,7 +1768,7 @@ final class AppViewModel {
         }
 
         do {
-            try data.write(to: url)
+            try data.write(to: url, options: .atomic)
             showToast("Saved \(url.lastPathComponent)")
         } catch {
             showToast("Save error: \(error.localizedDescription)")
@@ -1724,7 +1805,8 @@ final class AppViewModel {
         guard let doc = PDFDocument(url: url),
               let page = doc.page(at: 0) else { return nil }
         let bounds = page.bounds(for: .mediaBox)
-        let scale: CGFloat = 2.5
+        guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0 else { return nil }
+        let scale = min(2.5, 8192 / max(bounds.width, bounds.height))
         let width = max(1, Int(bounds.width * scale))
         let height = max(1, Int(bounds.height * scale))
         guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
