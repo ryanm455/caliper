@@ -266,6 +266,7 @@ struct ProtractorCoreTests {
     }
 
     @Test("CoreImage enhancements, CSV/Markdown reports, and session round-trip")
+    @MainActor
     func enhancementsReportsAndSession() throws {
         let base = SampleImageGenerator.makeBlueprintSample(size: CGSize(width: 640, height: 420))!
         let enhanced = ImageEnhancer.apply(

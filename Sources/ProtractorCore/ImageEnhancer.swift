@@ -33,6 +33,7 @@ public struct ImageAdjustments: Equatable, Codable, Sendable {
 }
 
 /// CoreImage-backed non-destructive display enhancement renderer.
+@MainActor
 public enum ImageEnhancer {
     private static let sharedContext = CIContext(options: [.useSoftwareRenderer: false])
 
