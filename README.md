@@ -2,21 +2,15 @@
 
 Measure angles, distances and areas on images, screenshots and PDF plans. Start in pixels, then use one known length to convert the whole drawing to real-world units.
 
+**[Download Caliper for Mac](https://github.com/ryanm455/caliper/releases/latest/download/Caliper-macOS.zip)** · [Release notes and checksum](https://github.com/ryanm455/caliper/releases/latest)
+
+Requires macOS 14 or later on Apple silicon or Intel. Unzip the download and drag **Caliper.app** into Applications. You don’t need Xcode or Swift to use the app.
+
+The app is ad-hoc signed and hasn’t been notarized by Apple. macOS may block the first launch. If you trust the download, follow [Apple’s instructions for opening an app from an unidentified developer](https://support.apple.com/guide/mac-help/mh40616/mac).
+
 ![The six corners of the sample hexagon traced in Caliper, with calibrated area and perimeter readings](docs/screenshots/area.png)
 
-**macOS 14+** · **Swift 6** · **No external dependencies**
-
-[Run locally](#run-locally) · [Try the sample](#measure-the-sample-blueprint) · [Shortcuts](#shortcuts) · [Export](#save-and-export) · [Build and test](#build-and-test)
-
-## Run locally
-
-Install Xcode 16 or newer, or the Xcode Command Line Tools with Swift 6. Then run these commands in Terminal.
-
-```sh
-git clone https://github.com/ryanm455/caliper.git
-cd caliper
-swift run Caliper
-```
+[Run from source](#run-from-source) · [Try the sample](#measure-the-sample-blueprint) · [Shortcuts](#shortcuts) · [Export](#save-and-export) · [Build and test](#build-and-test)
 
 Choose **Try Sample Blueprint** to follow the walkthrough below. For your own project, drop a file onto the window, paste an image with **⌘V**, or capture a screen region with **⌥⌘4**.
 
@@ -87,6 +81,16 @@ For faint scans, open **Settings** in the inspector to adjust brightness and con
 
 A workspace embeds the image, measurements, scale and display settings. Anyone who receives the file can access the image.
 
+## Run from source
+
+Install Xcode 16 or newer, or the Xcode Command Line Tools with Swift 6. Then run these commands in Terminal.
+
+```sh
+git clone https://github.com/ryanm455/caliper.git
+cd caliper
+swift run Caliper
+```
+
 ## Build and test
 
 Run from the repository root with Xcode selected.
@@ -103,3 +107,7 @@ If you only have the Command Line Tools and Swift cannot load the Testing macros
 swift test -Xswiftc -load-plugin-library \
   -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib
 ```
+
+## Publishing a release
+
+Push a new version tag in the form `vMAJOR.MINOR.PATCH` from the commit you want to release. The [macOS workflow](.github/workflows/macos.yml) runs the tests, builds both architectures, checks the extracted app and publishes the ZIP and its SHA-256 checksum to GitHub Releases.

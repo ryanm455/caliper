@@ -10,17 +10,33 @@ CONTENTS="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
 RESOURCES_DIR="$CONTENTS/Resources"
 
-echo "Building $APP_NAME (release)..."
-cd "$ROOT_DIR"
-swift build -c release
+VERSION="${CALIPER_VERSION:-1.0.0}"
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "Expected a version like 1.0.0" >&2
+  exit 1
+fi
 
-BIN_PATH="$(swift build -c release --show-bin-path)/$APP_NAME"
+# Keep local builds native. Release archives must run on both Mac architectures.
+set -- -c release
+if [[ "${UNIVERSAL:-0}" == 1 ]]; then
+  set -- "$@" --arch arm64 --arch x86_64
+fi
+echo "Building $APP_NAME $VERSION (release)..."
+cd "$ROOT_DIR"
+swift build "$@"
+
+BIN_PATH="$(swift build "$@" --show-bin-path)/$APP_NAME"
 if [[ ! -f "$BIN_PATH" ]]; then
   echo "Error: Built executable not found at $BIN_PATH" >&2
   exit 1
 fi
 
-rm -rf "$APP_BUNDLE" "$BUILD_DIR/Protractor.app"
+if [[ "${UNIVERSAL:-0}" == 1 ]]; then
+  lipo "$BIN_PATH" -verify_arch arm64
+  lipo "$BIN_PATH" -verify_arch x86_64
+fi
+
+rm -rf "$APP_BUNDLE"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/$APP_NAME"
 chmod +x "$MACOS_DIR/$APP_NAME"
@@ -55,9 +71,9 @@ cat > "$CONTENTS/Info.plist" <<EOF
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>$VERSION</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>$VERSION</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
@@ -98,6 +114,7 @@ cat > "$CONTENTS/Info.plist" <<EOF
 EOF
 
 # Ad-hoc code sign for clean local launch on Apple Silicon
-codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
+codesign --force --sign - "$APP_BUNDLE"
+codesign --verify --strict "$APP_BUNDLE"
 
 echo "Successfully packaged: $APP_BUNDLE"
